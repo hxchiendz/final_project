@@ -1,0 +1,4 @@
+bin/
+out/
+*.class
+_to_delete/
