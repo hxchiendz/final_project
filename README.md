@@ -29,6 +29,8 @@ Sai thứ tự (vd thanh toán đơn chưa nấu) → server trả lỗi.
 | Gửi lệnh / nhận kết quả qua socket | Client | `client/ServerConnection.java` |
 | Nhận kết nối, mỗi client 1 thread | Server | `server/RestaurantServer.java`, `server/ClientHandler.java` |
 | Lưu thực đơn, đơn hàng, xử lý nghiệp vụ | Server | `server/RestaurantData.java`, `Order.java`, `MenuItem.java` |
+| Kết nối database Supabase (REST API) | Server | `server/SupabaseClient.java`, `server/DbConfig.java` |
+| Tạo bảng database | Supabase | `database/schema.sql` |
 | Định nghĩa lệnh, cổng, trạng thái | Chung | `common/Protocol.java` |
 
 ## Giao thức (1 dòng gửi – 1 dòng trả về)
@@ -51,6 +53,20 @@ Lỗi luôn trả về `ERR|thông báo`.
 
 **2 máy:** máy server đọc IP dòng Wi-Fi in ra ở console, máy kia nhập IP đó ở ô *IP server*. Hai máy cùng mạng, tắt tường lửa (Avast/Windows) nếu không kết nối được.
 
+## Database (Supabase)
+Dữ liệu lưu trên **Supabase** (PostgreSQL trên cloud), gồm 3 bảng:
+
+| Bảng | Nội dung |
+|---|---|
+| `menu_items` | Thực đơn: mã, tên món, giá |
+| `orders` | Đơn hàng: mã đơn, bàn, trạng thái, tổng tiền, thời gian |
+| `order_items` | Món trong từng đơn: mã đơn, mã món, số lượng |
+
+- Server khởi động → đọc thực đơn và đơn cũ từ Supabase. Đặt món / đổi trạng thái → ghi vào Supabase ngay.
+- Tắt server mở lại vẫn còn đơn cũ, báo cáo doanh thu vẫn đúng.
+- Server gọi REST API của Supabase bằng `java.net.http.HttpClient` (có sẵn trong JDK), nhận dữ liệu dạng CSV.
+- Client **không** kết nối database, chỉ nói chuyện với server qua TCP như cũ.
+- Máy chạy server cần có Internet.
+
 ## Ghi chú
-- Dữ liệu lưu trong RAM, tắt server là mất (đủ cho demo).
-- Không dùng thư viện ngoài, chỉ JDK (java.net, Swing).
+- Không dùng thư viện ngoài, chỉ JDK (java.net, java.net.http, Swing).

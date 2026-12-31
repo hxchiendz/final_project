@@ -1,25 +1,31 @@
 package server;
 
 import common.Protocol;
+import java.io.IOException;
 import java.util.*;
 
-// Du lieu dung chung (thuc don + don hang). synchronized vi nhieu client truy cap cung luc
+// Du lieu nha hang: luu tren Supabase, giu ban sao trong RAM de tra loi nhanh.
+// synchronized vi nhieu client truy cap cung luc
 public class RestaurantData {
+    private final SupabaseClient db = new SupabaseClient();
     private final Map<Integer, MenuItem> menu = new LinkedHashMap<>();
     private final Map<Integer, Order> orders = new LinkedHashMap<>();
-    private int nextId = 1;
 
-    public RestaurantData() {
-        addMenu(1, "Pho bo", 45000);
-        addMenu(2, "Bun cha", 40000);
-        addMenu(3, "Com tam", 35000);
-        addMenu(4, "Banh mi", 20000);
-        addMenu(5, "Tra da", 5000);
-        addMenu(6, "Ca phe sua", 25000);
-    }
-
-    private void addMenu(int id, String name, int price) {
-        menu.put(id, new MenuItem(id, name, price));
+    // Khoi dong: doc thuc don va don hang cu tu database
+    public RestaurantData() throws IOException {
+        for (String[] r : db.select("menu_items?select=id,name,price&order=id")) {
+            int id = Integer.parseInt(r[0]);
+            menu.put(id, new MenuItem(id, r[1], Integer.parseInt(r[2])));
+        }
+        for (String[] r : db.select("orders?select=id,table_no,status&order=id")) {
+            int id = Integer.parseInt(r[0]);
+            orders.put(id, new Order(id, Integer.parseInt(r[1]), r[2]));
+        }
+        for (String[] r : db.select("order_items?select=order_id,menu_id,qty")) {
+            Order o = orders.get(Integer.parseInt(r[0]));
+            if (o != null) o.items.put(menu.get(Integer.parseInt(r[1])), Integer.parseInt(r[2]));
+        }
+        System.out.println("Da tai tu Supabase: " + menu.size() + " mon, " + orders.size() + " don");
     }
 
     // ===== Khach hang =====
@@ -29,18 +35,30 @@ public class RestaurantData {
         return sj.toString();
     }
 
-    // items dang "1:2,5:1" -> tra ve ma don
-    public synchronized int createOrder(int table, String items) {
-        Order o = new Order(nextId, table, Protocol.NEW);
+    // items dang "1:2,5:1" -> luu don vao database, tra ve ma don
+    public synchronized int createOrder(int table, String items) throws IOException {
+        Map<MenuItem, Integer> chosen = new LinkedHashMap<>();
         for (String part : items.split(",")) {
             String[] p = part.split(":");
             MenuItem m = menu.get(Integer.parseInt(p[0].trim()));
             int qty = Integer.parseInt(p[1].trim());
             if (m == null || qty <= 0) throw new IllegalArgumentException("Mon khong hop le");
-            o.items.merge(m, qty, Integer::sum);
+            chosen.merge(m, qty, Integer::sum);
         }
-        orders.put(nextId, o);
-        return nextId++;
+        int total = 0;
+        for (Map.Entry<MenuItem, Integer> e : chosen.entrySet()) total += e.getKey().price * e.getValue();
+
+        // 1 dong trong bang orders + cac dong trong bang order_items
+        int id = (int) db.insert("orders", "{\"table_no\":" + table + ",\"status\":\"" + Protocol.NEW + "\",\"total\":" + total + "}");
+        StringJoiner rows = new StringJoiner(",", "[", "]");
+        for (Map.Entry<MenuItem, Integer> e : chosen.entrySet())
+            rows.add("{\"order_id\":" + id + ",\"menu_id\":" + e.getKey().id + ",\"qty\":" + e.getValue() + "}");
+        db.insertMany("order_items", rows.toString());
+
+        Order o = new Order(id, table, Protocol.NEW);
+        o.items.putAll(chosen);
+        orders.put(id, o);
+        return id;
     }
 
     public synchronized String getStatus(int id) {
@@ -55,15 +73,16 @@ public class RestaurantData {
         return sj.toString();
     }
 
-    // Chuyen trang thai, chi cho phep dung thu tu
-    public synchronized void changeStatus(int id, String from, String to) {
+    // Chuyen trang thai dung thu tu, cap nhat ca database
+    public synchronized void changeStatus(int id, String from, String to) throws IOException {
         Order o = find(id);
         if (!o.status.equals(from)) throw new IllegalStateException("Don #" + id + " dang o trang thai: " + o.status);
+        db.update("orders?id=eq." + id, "{\"status\":\"" + to + "\"}");
         o.status = to;
     }
 
     // Thu ngan lap hoa don -> tra ve tong tien
-    public synchronized int pay(int id) {
+    public synchronized int pay(int id) throws IOException {
         changeStatus(id, Protocol.READY, Protocol.PAID);
         return find(id).total();
     }
